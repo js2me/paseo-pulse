@@ -58,7 +58,7 @@ test('an indefinitely pending live subscription never blocks ordinary bootstrap 
   assert.equal(client.released, 1, 'a late subscription is released after unmount');
 });
 
-test('reads all old directory pages beyond 200, deduplicates overlaps, and filters only archived/internal sessions', async () => {
+test('reads all old directory pages beyond 200, deduplicates overlaps, and excludes archived and internal sessions', async () => {
   const all = Array.from({ length: 501 }, (_, index) => entry(`old-${index}`));
   const pages = new Map([
     [undefined, page(all.slice(0, 200), 'second')],
@@ -73,6 +73,38 @@ test('reads all old directory pages beyond 200, deduplicates overlaps, and filte
     assert.deepEqual(client.calls.filter((call) => !call.subscribe).map((call) => call.page.cursor), [undefined, 'second', 'third']);
     client.observer.update({ type: 'agent_update', payload: { kind: 'upsert', ...entry('live-old', { status: 'idle' }) } });
     assert.equal(client.current.entries.length, 502, 'live updates do not reintroduce the old 200-session cap');
+  } finally { client.stop(); }
+});
+
+test('sessions created by agents are excluded from pages, snapshots and updates regardless of workspace or host', async () => {
+  const parent = entry('parent', { workspaceId: 'main' });
+  const child = (id, workspaceId, labels = {}) => entry(id, { workspaceId, status: 'running',
+    labels: { 'paseo.parent-agent-id': 'parent', ...labels } });
+  const laterPage = deferred();
+  const client = start({
+    read: ({ page: { cursor } }) => cursor ? laterPage.promise : page([
+      child('same-workspace', 'main'), child('separate-workspace', 'other'),
+      child('remote-parent', 'main', { 'paseo.parent-server-id': 'remote' }),
+      entry('ordinary', { workspaceId: 'other', labels: { source: 'manual' } }),
+    ], 'parent-page'),
+    snapshot: page([child('snapshot-child', 'separate')]),
+  });
+  const ids = () => client.current.entries.map(({ agent }) => agent.id).sort();
+  const upsert = (session) => client.observer.update({ type: 'agent_update', payload: { kind: 'upsert', ...session } });
+  try {
+    await flush();
+    assert.deepEqual(ids(), ['ordinary']);
+    laterPage.resolve(page([parent]));
+    await flush();
+    assert.deepEqual(ids(), ['ordinary', 'parent']);
+    upsert(child('live-child', 'separate'));
+    assert.deepEqual(ids(), ['ordinary', 'parent']);
+    upsert(child('ordinary', 'other'));
+    assert.deepEqual(ids(), ['parent']);
+    upsert(entry('same-workspace', { workspaceId: 'main' }));
+    assert.deepEqual(ids(), ['parent', 'same-workspace']);
+    assert.equal(client.states.some(({ entries }) =>
+      entries.some(({ agent }) => ['snapshot-child', 'live-child'].includes(agent.id))), false);
   } finally { client.stop(); }
 });
 

@@ -5,6 +5,7 @@ export interface Session {
   title: string | null;
   pinnedAt?: string | null;
   provider: string;
+  labels?: Readonly<Record<string, string>>;
   model?: string | null;
   thinkingOptionId?: string | null;
   effectiveThinkingOptionId?: string | null;

@@ -12,7 +12,9 @@ const INITIALIZING_GRACE_MS = 300;
 const filter = { includeArchived: false, includeInternal: false };
 // Immutable creation times prevent live updates moving sessions across a paging cursor.
 const sort = [{ key: "created_at" as const, direction: "desc" as const }];
-const active = (entry: SessionEntry) => !entry.agent.archivedAt && !entry.agent.internal;
+// Paseo marks sessions created by another agent with its parent ID, even in a separate workspace.
+const active = ({ agent }: SessionEntry) =>
+  !agent.archivedAt && !agent.internal && !agent.labels?.["paseo.parent-agent-id"]?.trim();
 
 /** A complete catalog read is independent of live subscription readiness and snapshot replay. */
 export function observeSessionDirectory(paseo: Pick<PaseoApi, "agents">,
