@@ -152,7 +152,6 @@ export function parseSessionTranscript(provider: Provider, source: string,
 }
 
 export interface SessionIndexOptions {
-  paseo: Pick<PluginHandlerContext["paseo"], "agents">;
   codexHome?: string;
   claudeHome?: string;
   openCodeDataHome?: string;
@@ -178,7 +177,7 @@ export function createSessionIndex(options: SessionIndexOptions) {
   const waiting: (() => void)[] = [];
   const stats = { catalogReads: 0, locationScans: 0, tailReads: 0, bytesRead: 0, maxConcurrent: 0 };
 
-  async function loadCatalog() {
+  async function loadCatalog(paseo: Pick<PluginHandlerContext["paseo"], "agents">) {
     if (now() - catalogAt < CATALOG_TTL) return;
     if (catalogJob) return catalogJob;
     catalogJob = (async () => {
@@ -187,7 +186,7 @@ export function createSessionIndex(options: SessionIndexOptions) {
       let cursor: string | undefined;
       do {
         stats.catalogReads++;
-        const page = await options.paseo.agents.list({ filter: { includeArchived: false, includeInternal: false },
+        const page = await paseo.agents.list({ filter: { includeArchived: false, includeInternal: false },
           sort: [{ key: "created_at", direction: "desc" }], page: { limit: 200, ...(cursor ? { cursor } : {}) },
           signal: lifetime.signal, timeout: 15_000 });
         for (const { agent } of page.entries) if (!agent.archivedAt && !agent.internal) next.set(agent.id, agent);
@@ -355,12 +354,12 @@ export function createSessionIndex(options: SessionIndexOptions) {
     }
     return { agentId, ...result };
   }
-  function read(input: { agentIds: string[] }) {
+  function read(input: { agentIds: string[] }, paseo: Pick<PluginHandlerContext["paseo"], "agents">) {
     if (closed) return Promise.reject(new Error("Индекс сессий остановлен."));
     const { agentIds } = sessionIndexRpc.input.parse(input);
     const job = (async () => {
       if (!agentIds.length) return { entries: [] };
-      await loadCatalog();
+      await loadCatalog(paseo);
       return { entries: await Promise.all([...new Set(agentIds)].map(readOne)) };
     })();
     jobs.add(job);
@@ -380,7 +379,8 @@ export function createSessionIndex(options: SessionIndexOptions) {
 }
 
 export function registerSessionIndex(server: PluginServerContext) {
-  let index: ReturnType<typeof createSessionIndex> | undefined;
-  server.handle(sessionIndexRpc, (input, { paseo }) => (index ??= createSessionIndex({ paseo })).read(input));
-  return async () => { await index?.cleanup(); };
+  // The index outlives each RPC, but the caller's Paseo API expires on return.
+  const index = createSessionIndex({});
+  server.handle(sessionIndexRpc, (input, { paseo }) => index.read(input, paseo));
+  return index.cleanup;
 }

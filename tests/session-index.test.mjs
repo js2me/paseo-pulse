@@ -9,7 +9,7 @@ import { sessionIndexRpc } from '../shared/sessions/session-index.ts';
 const resolver = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(['../../shared/sessions/session-index', './opencode-index'].includes(specifier) ? `${specifier}.ts` : specifier, context);
 } });
-const { createSessionIndex, parseSessionTranscript } = await import('../server/sessions/session-index.ts');
+const { createSessionIndex, parseSessionTranscript, registerSessionIndex } = await import('../server/sessions/session-index.ts');
 resolver.deregister();
 
 const now = Date.parse('2026-11-10T12:00:00Z');
@@ -96,7 +96,7 @@ async function fixture(agents) {
     ref: () => { throw Error('Index must never hydrate an SDK timeline or start a provider'); },
   } };
   let clock = now;
-  const index = createSessionIndex({ paseo: api, codexHome, claudeHome, now: () => clock });
+  const index = createSessionIndex({ codexHome, claudeHome, now: () => clock });
   const file = async (provider, sessionId, rows, folder) => {
     const path = provider === 'codex' ? join(codexHome, folder ?? 'sessions/2026/11/10', `rollout-2026-11-10T10-00-00-${sessionId}.jsonl`)
       : join(claudeHome, 'projects', folder ?? '-project', `${sessionId}.jsonl`);
@@ -104,7 +104,7 @@ async function fixture(agents) {
     await writeFile(path, rows);
     return path;
   };
-  return { index, calls, file, directory, codexHome, claudeHome, advance: amount => { clock += amount; },
+  return { index: { ...index, read: input => index.read(input, api) }, calls, file, directory, codexHome, claudeHome, advance: amount => { clock += amount; },
     cleanup: async () => { await index.cleanup(); await rm(directory, { recursive: true, force: true }); } };
 }
 const agent = (id, provider = 'codex', handle = uid(id)) => ({ id: String(id), provider, cwd: '/project',
@@ -312,4 +312,21 @@ test('usage keeps advancing when a tool-heavy tail no longer contains chat text'
     assert.equal(result.text, 'Done');
     assert.equal(result.lastActivityAt, at(2));
   } finally { await f.cleanup(); }
+});
+
+test('catalog refresh uses the current RPC context after the first caller expires', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now });
+  let read;
+  const cleanup = registerSessionIndex({ handle: (_, handler) => { read = handler; } });
+  t.after(cleanup);
+  const calls = [];
+  for (const caller of [1, 2]) {
+    const paseo = { agents: { list: async () => {
+      calls.push(caller);
+      return { entries: [], pageInfo: { hasMore: false } };
+    } } };
+    await read({ agentIds: ['1'] }, { paseo });
+    t.mock.timers.tick(6000);
+  }
+  assert.deepEqual(calls, [1, 2]);
 });

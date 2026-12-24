@@ -10,11 +10,10 @@ import { extractIcoPngFrame, getImageDimensions, getProjectIcon, sniffMimeType, 
 
 type DisplayIcon = { uri: string | null; svg: string | null } | null;
 const TTL = 60_000;
-export function createProjectIconReader(paseo: Pick<PluginHandlerContext["paseo"], "projects">,
-  home = process.env.PASEO_HOME || join(homedir(), ".paseo")) {
+export function createProjectIconReader(home = process.env.PASEO_HOME || join(homedir(), ".paseo")) {
   let catalog: { expires: number; value: Promise<IconProject[]> } | undefined;
   const cache = new Map<string, { signature: string; expires: number; value: Promise<DisplayIcon> }>();
-  const projects = () => {
+  const projects = (paseo: Pick<PluginHandlerContext["paseo"], "projects">) => {
     if (!catalog || catalog.expires < Date.now()) {
       const value = paseo.projects.list().then(({ projects }) => projects);
       catalog = { expires: Date.now() + 1000, value };
@@ -22,11 +21,11 @@ export function createProjectIconReader(paseo: Pick<PluginHandlerContext["paseo"
     }
     return catalog.value;
   };
-  return async (projectId: string, revision?: string): Promise<DisplayIcon> => {
-    let project = (await projects()).find((item) => item.projectId === projectId);
+  return async (paseo: Pick<PluginHandlerContext["paseo"], "projects">, projectId: string, revision?: string): Promise<DisplayIcon> => {
+    let project = (await projects(paseo)).find((item) => item.projectId === projectId);
     if (revision && project && revision !== (project.projectIconRevision ?? project.projectCustomIconRevision ?? "")) {
       catalog = undefined;
-      project = (await projects()).find((item) => item.projectId === projectId);
+      project = (await projects(paseo)).find((item) => item.projectId === projectId);
     }
     if (!project) return null;
     const signature = JSON.stringify([project.projectRootPath, project.projectIconRevision, project.projectCustomIconRevision]);
@@ -85,8 +84,8 @@ async function readCustomIcon(path: string): Promise<ProjectIcon | null> {
 export function registerProjectIcons(server: PluginServerContext) {
   let read: ReturnType<typeof createProjectIconReader> | undefined;
   server.handle(projectIconRpc, async ({ projectId, revision }, { paseo }) => {
-    read ??= createProjectIconReader(paseo);
-    return { icon: await read(projectId, revision) };
+    read ??= createProjectIconReader();
+    return { icon: await read(paseo, projectId, revision) };
   });
   return () => { read = undefined; };
 }
