@@ -4,6 +4,8 @@ A project-grouped attention inbox for your Paseo sessions. Find the agents that 
 
 ![Paseo Pulse desktop session list](assets/desktop.png)
 
+[Make a one-time donation on Boosty](https://boosty.to/js2me/donate)
+
 ## Install
 
 Requires **Paseo 0.15.0+**, **Node.js 24+**, and plugins enabled on the target daemon.
